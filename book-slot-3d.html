@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Book an appointment</title>
+<style>
+:root{box-sizing:border-box;--bg:#f3f5f8;--card:#fff;--ink:#14181f;--mut:#5d6675;--line:#d9dee6;--ok:#13875a;--bad:#c0392b;
+padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0e13;--card:#141922;--ink:#e8ecf3;--mut:#8f9aad;--line:#262d3a;--ok:#3ddc97;--bad:#ff7b6b;color-scheme:dark}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 2px}p.s{margin:0 0 12px;color:var(--mut)}
+#stage{position:relative;height:min(48vh,400px);border-radius:14px;overflow:hidden;background:#0b0e13;touch-action:pan-y;cursor:pointer}
+#stage canvas{display:block;width:100%;height:100%}
+#badge{position:absolute;left:12px;top:10px;font-size:12px;color:#8f9aad}
+.lg{display:flex;gap:14px;margin:8px 0;color:var(--mut);font-size:13px;flex-wrap:wrap}
+.lg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.f{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}@media(max-width:700px){.f{grid-template-columns:1fr}}
+label{display:block;font-size:13px;color:var(--mut)}
+input{width:100%;box-sizing:border-box;margin-top:4px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+button{font:inherit;padding:10px 18px;border-radius:10px;border:0;background:var(--ok);color:#06140d;font-weight:600;cursor:pointer;margin-top:12px}
+button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+#msg{margin-top:10px;min-height:22px}#msg.e{color:var(--bad)}#msg.g{color:var(--ok)}
+#sel{margin:0 0 10px;font-weight:600}
+</style></head><body><main>
+<h1>Book an appointment</h1>
+<p class="s">Tap a glowing tile to choose your slot. Drag sideways to rotate.</p>
+<div id="stage"><div id="badge">Loading slots…</div></div>
+<div class="lg"><span><i style="background:#3ddc97"></i>Available</span><span><i style="background:#ffb454"></i>Your choice</span><span><i style="background:#3b4658"></i>Booked</span></div>
+<div class="c"><p id="sel">No slot selected</p>
+<div class="f"><label>Full name<input id="n" autocomplete="name"></label><label>Email<input id="e" type="email" autocomplete="email"></label><label>Mobile<input id="m" type="tel" autocomplete="tel"></label></div>
+<button id="go" disabled>Confirm booking</button><div id="msg" role="status"></div></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const SLOTS_URL="https://indracloud.app.n8n.cloud/webhook/appointment-slots";
+const BOOK_URL="https://indracloud.app.n8n.cloud/webhook/book-appointment";
+const DEMO=[["S001","2026-11-27","09:00","Available"],["S002","2026-11-27","10:00","Booked"],["S003","2026-11-27","11:00","Available"],["S004","2026-11-28","09:00","Available"],["S005","2026-11-28","10:00","Booked"],["S006","2026-11-28","11:00","Available"],["S007","2026-11-29","10:00","Available"],["S008","2026-11-29","11:00","Booked"]].map(r=>({Slot_ID:r[0],Appointment_Date:r[1],Appointment_Time:r[2],Slot_Status:r[3]}));
+const $=id=>document.getElementById(id);let slots=[],sel=null,demo=false;
+const st=$("stage");const scene=new THREE.Scene();const cam=new THREE.PerspectiveCamera(45,1,.1,100);
+const ren=new THREE.WebGLRenderer({antialias:true,alpha:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));st.appendChild(ren.domElement);
+const grp=new THREE.Group();scene.add(grp);scene.add(new THREE.AmbientLight(0xffffff,.6));const dl=new THREE.DirectionalLight(0xffffff,.9);dl.position.set(4,8,10);scene.add(dl);
+const floor=new THREE.GridHelper(40,40,0x263040,0x1a212c);floor.rotation.x=Math.PI/2;floor.position.z=-.5;grp.add(floor);
+let tiles=[];
+function tex(t,c,sz){const k=document.createElement("canvas");k.width=256;k.height=96;const x=k.getContext("2d");x.fillStyle=c;x.font="600 "+sz+"px system-ui,sans-serif";x.textAlign="center";x.textBaseline="middle";x.fillText(t,128,48);
+const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(k),transparent:true,depthTest:false}));s.scale.set(2.2,.82,1);return s}
+function build(){tiles.forEach(t=>grp.remove(t.g));tiles=[];
+const ds=[...new Set(slots.map(s=>s.Appointment_Date))].sort(),ts=[...new Set(slots.map(s=>s.Appointment_Time))].sort();
+ds.forEach((d,i)=>{const l=tex(new Date(d+"T00:00:00").toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"}),"#8f9aad",34);l.position.set((i-(ds.length-1)/2)*2.8,(ts.length/2)*1.5+.2,.3);const g=new THREE.Group();g.add(l);grp.add(g);tiles.push({g,label:true})});
+slots.forEach(s=>{const free=s.Slot_Status==="Available";const x=(ds.indexOf(s.Appointment_Date)-(ds.length-1)/2)*2.8,y=((ts.length-1)/2-ts.indexOf(s.Appointment_Time))*1.5;
+const col=free?0x3ddc97:0x3b4658;const m=new THREE.Mesh(new THREE.BoxGeometry(2.3,1.15,.5),new THREE.MeshStandardMaterial({color:col,emissive:col,emissiveIntensity:free?.25:.02,roughness:.45}));
+const g=new THREE.Group();g.position.set(x,y,0);m.userData.slot=s;g.add(m);const l=tex(s.Appointment_Time,free?"#06140d":"#8f9aad",44);l.position.z=.45;l.scale.set(1.6,.6,1);g.add(l);grp.add(g);tiles.push({g,m,s,free,home:g.position.z})})}
+function size(){const w=st.clientWidth,h=st.clientHeight;ren.setSize(w,h);cam.aspect=w/h;cam.position.set(0,0,w<600?17:12);cam.lookAt(0,0,0);cam.updateProjectionMatrix()}
+addEventListener("resize",size);size();
+let ry=0,rx=0,dr=false,lx=0,ly=0,moved=0,hov=null;const ray=new THREE.Raycaster(),mp=new THREE.Vector2();
+function pick(e){const r=ren.domElement.getBoundingClientRect();mp.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(mp,cam);
+const h=ray.intersectObjects(tiles.filter(t=>t.free).map(t=>t.m))[0];return h?tiles.find(t=>t.m===h.object):null}
+st.addEventListener("pointerdown",e=>{dr=true;lx=e.clientX;ly=e.clientY;moved=0});
+addEventListener("pointermove",e=>{if(dr){moved+=Math.abs(e.clientX-lx);ry=Math.max(-.6,Math.min(.6,ry+(e.clientX-lx)*.005));rx=Math.max(-.3,Math.min(.3,rx+(e.clientY-ly)*.003));lx=e.clientX;ly=e.clientY}
+else if(e.target===ren.domElement){hov=pick(e);st.style.cursor=hov?"pointer":"default"}});
+addEventListener("pointerup",e=>{if(!dr)return;dr=false;if(moved<6&&e.target===ren.domElement){const t=pick(e);if(t)choose(t.s)}});
+function choose(s){sel=s;$("sel").textContent="Selected: "+new Date(s.Appointment_Date+"T00:00:00").toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"})+" at "+s.Appointment_Time;$("msg").textContent="";valid()}
+function valid(){$("go").disabled=!(sel&&$("n").value.trim()&&/\S+@\S+/.test($("e").value)&&$("m").value.trim().length>=8)}
+["n","e","m"].forEach(i=>$(i).addEventListener("input",valid));
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+function loop(now){requestAnimationFrame(loop);grp.rotation.y+=(ry-grp.rotation.y)*.1;grp.rotation.x+=(rx-grp.rotation.x)*.1;
+tiles.forEach(t=>{if(t.label)return;const on=sel&&t.s.Slot_ID===sel.Slot_ID,h=hov===t;const m=t.m.material;
+const c=on?0xffb454:(t.free?0x3ddc97:0x3b4658);m.color.setHex(c);m.emissive.setHex(c);m.emissiveIntensity=on?.55+(calm?0:Math.sin(now/260)*.2):(h?.55:(t.free?.25:.02));
+const z=on?.8:(h?.3:0);t.g.position.z+=(z-t.g.position.z)*.15;const k=on?1.08:1;t.g.scale.x+=(k-t.g.scale.x)*.15;t.g.scale.y=t.g.scale.x});
+ren.render(scene,cam)}
+requestAnimationFrame(loop);
+function say(t,c){const m=$("msg");m.textContent=t;m.className=c||""}
+async function load(){try{const c=new AbortController();setTimeout(()=>c.abort(),12000);const r=await fetch(SLOTS_URL,{signal:c.signal});if(!r.ok)throw 0;const d=await r.json();slots=(Array.isArray(d)?d:[d]).filter(x=>x.Slot_ID);demo=false;$("badge").textContent="Live from your clinic sheet"}
+catch(e){slots=DEMO.map(x=>({...x}));demo=true;$("badge").textContent="Demo mode – could not reach n8n (host this page outside claude.ai for live data)"}
+if(sel&&!slots.some(s=>s.Slot_ID===sel.Slot_ID&&s.Slot_Status==="Available")){sel=null;$("sel").textContent="No slot selected"}build();valid()}
+$("go").onclick=async()=>{if(!sel)return;$("go").disabled=true;say("Booking…");
+const body={patientName:$("n").value.trim(),patientEmail:$("e").value.trim(),mobile:$("m").value.trim(),slotId:sel.Slot_ID};
+try{if(demo){await new Promise(r=>setTimeout(r,700));const s=slots.find(x=>x.Slot_ID===sel.Slot_ID);s.Slot_Status="Booked";say("Demo booking confirmed for "+s.Appointment_Date+" at "+s.Appointment_Time+". Nothing was saved.","g");sel=null;$("sel").textContent="No slot selected";build();return}
+const r=await fetch(BOOK_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});let d={};try{d=await r.json()}catch(e){}
+if(r.ok&&d.ok){say("Booked! Reference "+d.appointmentId+" – "+d.date+" at "+d.time+". A confirmation email is on its way to you, and a reminder follows the day before.","g");sel=null;$("sel").textContent="No slot selected";await load()}
+else{say(d.message||"Could not book that slot. Please try another.","e");await load()}}
+catch(e){say("Could not reach the booking service. Please try again.","e");valid()}};
+load();
+</script></body></html>
